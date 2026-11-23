@@ -21,8 +21,10 @@ def validate_stressors(stressor_list):
                        (from repeated --stressng-stressor) or a
                        comma-separated string (from --stressng-stressors)
 
-    Raises:
-        ValueError: If any stressor is invalid
+    Returns:
+        The list of stripped, validated stressor names.
+
+    If any stressor is invalid, prints an error and exits via sys.exit(1).
     """
     valid = get_valid_stressors()
     if isinstance(stressor_list, str):
