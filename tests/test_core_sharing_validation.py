@@ -26,12 +26,36 @@ from rteval.sysinfo.cputopology import CPUtopology
 from rteval.Log import Log
 
 
+# These tests assume an SMT topology where CPUs 0 & 8 are thread siblings and
+# 1 & 9 are thread siblings.  The real sibling relationships come from sysfs via
+# CoreSiblings, so mock share_core() here to keep the tests reproducible on any
+# machine -- otherwise they fail on hosts without SMT (where no CPUs share a
+# core) even though the product code is correct.
+_SIBLING_PAIRS = {frozenset((0, 8)), frozenset((1, 9))}
+
+
+def _fake_share_core(cpu1, cpu2):
+    """Deterministic stand-in for CoreSiblings.share_core()."""
+    return frozenset((cpu1, cpu2)) in _SIBLING_PAIRS
+
+
 class TestCoreSharingValidation(unittest.TestCase):
     """Test suite for core sharing validation with mocked isolated CPUs"""
 
     # Mock isolated CPUs: simulate CPUs 0, 8, 1, 9 as isolated
     # Based on typical topology: CPUs 0 and 8 share a core, 1 and 9 share a core
     MOCK_ISOLATED_CPUS = [0, 8, 1, 9]
+
+    def setUp(self):
+        """Mock CoreSiblings so core-sharing is deterministic on any host.
+
+        validate_core_sharing() imports CoreSiblings from
+        rteval.sysinfo.coresiblings at call time, so patch it there.
+        """
+        patcher = patch('rteval.sysinfo.coresiblings.CoreSiblings')
+        mock_cs_cls = patcher.start()
+        self.addCleanup(patcher.stop)
+        mock_cs_cls.return_value.share_core.side_effect = _fake_share_core
 
     @patch('rteval.systopology.SysTopology')
     def test_housekeeping_measurement_share_core(self, mock_systopo):
