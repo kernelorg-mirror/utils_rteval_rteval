@@ -138,25 +138,58 @@ check_cpuset_has_procs() {
     [ "$count" -gt 0 ]
 }
 
+_collapse_cpus() {
+    # Collapse sorted integer args into kernel cpuset form,
+    # e.g. "6 7 8 10" -> "6-8,10". Matches how the kernel stores cpuset.cpus,
+    # so string comparisons in check_cpuset_cpus() succeed.
+    local out="" start="" prev="" c
+    for c in "$@"; do
+        if [ -z "$start" ]; then
+            start=$c; prev=$c
+        elif [ "$c" -eq $((prev + 1)) ]; then
+            prev=$c
+        else
+            if [ "$start" = "$prev" ]; then out+="${out:+,}$start"; else out+="${out:+,}$start-$prev"; fi
+            start=$c; prev=$c
+        fi
+    done
+    if [ -n "$start" ]; then
+        if [ "$start" = "$prev" ]; then out+="${out:+,}$start"; else out+="${out:+,}$start-$prev"; fi
+    fi
+    echo "$out"
+}
+
 get_test_cpus() {
-    # Get available CPUs for testing
-    # Returns: "0-3 4-7 8-11" for housekeeping, measurement, loads
-    local online=$(cat /sys/devices/system/cpu/online)
+    # Return three disjoint CPU groups "housekeeping measurement loads", chosen
+    # from the CPUs actually usable by cgroup cpusets (cpuset.cpus.effective).
+    # CPUs held in another isolated partition -- e.g. intel_lpmd's "lpm"
+    # partition, or isolcpus= -- are absent from that set and cannot form an
+    # rteval isolated partition, so hardcoding CPU numbers would spuriously fail.
+    local effective
+    effective=$(cat /sys/fs/cgroup/cpuset.cpus.effective 2>/dev/null)
+    [ -n "$effective" ] || effective=$(cat /sys/devices/system/cpu/online)
 
-    # Parse online CPUs (e.g., "0-15" or "0-3,8-11")
-    # For simplicity, just use first 12 CPUs if available
-    # Otherwise adapt based on what's available
+    # Expand "6-15" / "0-3,8-11" into a sorted CPU list
+    local -a pool=()
+    local part lo hi i old_ifs="$IFS"
+    IFS=','
+    for part in $effective; do
+        if [[ "$part" == *-* ]]; then
+            lo=${part%-*}; hi=${part#*-}
+            for ((i = lo; i <= hi; i++)); do pool+=("$i"); done
+        else
+            pool+=("$part")
+        fi
+    done
+    IFS="$old_ifs"
 
-    local total=$(nproc)
-
-    if [ "$total" -ge 12 ]; then
-        echo "0-3 4-7 8-11"
-    elif [ "$total" -ge 8 ]; then
-        echo "0-1 2-4 5-7"
-    elif [ "$total" -ge 4 ]; then
-        echo "0 1-2 3"
+    local n=${#pool[@]}
+    if [ "$n" -ge 6 ]; then
+        echo "$(_collapse_cpus "${pool[0]}" "${pool[1]}") $(_collapse_cpus "${pool[2]}" "${pool[3]}") $(_collapse_cpus "${pool[4]}" "${pool[5]}")"
+    elif [ "$n" -ge 4 ]; then
+        echo "$(_collapse_cpus "${pool[0]}") $(_collapse_cpus "${pool[1]}" "${pool[2]}") $(_collapse_cpus "${pool[3]}")"
     else
-        echo "0 0 0"  # Not ideal but at least won't crash
+        echo "${pool[0]:-0} ${pool[0]:-0} ${pool[0]:-0}"
     fi
 }
 
